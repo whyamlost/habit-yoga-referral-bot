@@ -9,6 +9,7 @@ Features:
 - Admin-only access (first user becomes admin)
 - Stats, History, Settings
 - Telegram notifications on success
+- HTTP health endpoint on port 8000
 """
 
 import telebot
@@ -18,14 +19,17 @@ import json
 import os
 import random
 import uuid
+import threading
 from datetime import datetime
 from typing import Tuple, Dict, List, Optional
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
 # ============== CONFIG ==============
-BOT_TOKEN = "8602078662:AAGyp2A_0HUgKtKnRidJ906KUV-T3Z7Zxig"  # Your bot token
-DATA_FILE = "data.json"
+BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "8602078662:AAGyp2A_0HUgKtKnRidJ906KUV-T3Z7Zxig")
+DATA_FILE = os.environ.get("DATA_FILE", "data.json")
 DEFAULT_REFER_CODE = "Raunak_tv9xa"
 DEFAULT_USAGE_LIMIT = 150
+HEALTH_PORT = int(os.environ.get("PORT", 8000))
 
 # ============== DATA MANAGEMENT (Local Storage) ==============
 def load_data() -> dict:
@@ -395,7 +399,7 @@ def proceed_with_referral(chat_id, phone):
     else:
         if result == "PHONE_ALREADY_REGISTERED":
             add_used_number(clean_phone)  # Auto mark as used
-            bot.send_message(chat_id, f"❌ This number is <b>already registered</b> in Habit Yoga.\nIt has been automatically added to used numbers list.")
+            bot.send_message(chat_id, f"❌ This number is <b>already registered</b> in Habit Yoga.\nIt has been automatically added to used numbers list.", parse_mode="HTML")
         else:
             bot.send_message(chat_id, f"❌ Failed: {result}")
 
@@ -523,7 +527,7 @@ def change_limit(message):
         new_limit = int(message.text.strip())
         if new_limit > 0:
             update_setting("usage_limit", new_limit)
-            bot.send_message(chat_id, f"✅ Usage limit updated to: <b>{new_limit}</b>")
+            bot.send_message(chat_id, f"✅ Usage limit updated to: <b>{new_limit}</b>", parse_mode="HTML")
         else:
             bot.send_message(chat_id, "❌ Limit must be positive number.")
     except:
@@ -550,14 +554,34 @@ def show_help(chat_id):
     )
     bot.send_message(chat_id, help_text, parse_mode="HTML", reply_markup=get_main_menu_keyboard())
 
+# ============== HEALTH CHECK HTTP SERVER ==============
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"status":"ok","service":"habit-yoga-referral-bot"}')
+
+    def log_message(self, format, *args):
+        pass  # Suppress access logs
+
+def run_health_server():
+    server = HTTPServer(("0.0.0.0", HEALTH_PORT), HealthHandler)
+    print(f"🌐 Health server listening on 0.0.0.0:{HEALTH_PORT}")
+    server.serve_forever()
+
 # ============== RUN BOT ==============
 if __name__ == "__main__":
     print("🧘 Habit Yoga Referral Bot is starting...")
     print(f"Bot Token: {BOT_TOKEN[:10]}...")
     print("Local storage: data.json")
-    print("Press Ctrl+C to stop")
-    
+
     # Create data file if not exists
     load_data()
-    
+
+    # Start health check server in background thread
+    health_thread = threading.Thread(target=run_health_server, daemon=True)
+    health_thread.start()
+
+    print("🤖 Starting Telegram bot polling...")
     bot.infinity_polling(skip_pending=True)
